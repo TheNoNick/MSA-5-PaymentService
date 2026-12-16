@@ -1,0 +1,198 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:modeler="http://camunda.org/schema/modeler/1.0" id="Definitions_payment" targetNamespace="http://bpmn.io/schema/bpmn" modeler:executionPlatform="Camunda Cloud" modeler:executionPlatformVersion="8.5.0">
+<bpmn:process id="payment-process" name="Обработка платежа" isExecutable="true">
+<bpmn:extensionElements><zeebe:userTaskForm id="manualReviewForm">{"components": [{"text": "Проверьте платёж и примите решение. Если не решить за 20 минут, платёж будет разрешён по cut-off.", "type": "text", "id": "Field_info"}, {"label": "Решение", "type": "radio", "key": "manualDecision", "id": "Field_decision", "values": [{"label": "Разрешить", "value": "ALLOW"}, {"label": "Запретить", "value": "DENY"}], "validate": {"required": true}}], "type": "default", "id": "manualReviewForm", "schemaVersion": 16}</zeebe:userTaskForm></bpmn:extensionElements>
+<bpmn:startEvent id="start" name="Платёж создан"><bpmn:outgoing>f_start_debit</bpmn:outgoing><bpmn:messageEventDefinition messageRef="msg_payment" /></bpmn:startEvent>
+<bpmn:serviceTask id="debit" name="Списать на транзитный счёт"><bpmn:extensionElements><zeebe:taskDefinition type="debit-customer" retries="5" /></bpmn:extensionElements><bpmn:incoming>f_start_debit</bpmn:incoming><bpmn:outgoing>f_debit_checks</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:boundaryEvent id="debitErr" name="Отказ банка" attachedToRef="debit"><bpmn:outgoing>f_debitErr_cancel</bpmn:outgoing><bpmn:errorEventDefinition errorRef="err_debit" /></bpmn:boundaryEvent>
+<bpmn:boundaryEvent id="manualTimer" name="20 минут" attachedToRef="manual"><bpmn:outgoing>f_manual_timeout</bpmn:outgoing><bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">=manualReviewTimeout</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:boundaryEvent>
+<bpmn:serviceTask id="transfer" name="Перевести контрагенту"><bpmn:extensionElements><zeebe:taskDefinition type="transfer-to-merchant" retries="5" /></bpmn:extensionElements><bpmn:incoming>f_checks_transfer</bpmn:incoming><bpmn:outgoing>f_transfer_complete</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:boundaryEvent id="transferErr" name="Окончательный отказ банка контрагента" attachedToRef="transfer"><bpmn:outgoing>f_transferErr_refund</bpmn:outgoing><bpmn:errorEventDefinition errorRef="err_transfer" /></bpmn:boundaryEvent>
+<bpmn:serviceTask id="complete" name="Завершить платёж"><bpmn:extensionElements><zeebe:taskDefinition type="complete-payment" retries="5" /></bpmn:extensionElements><bpmn:incoming>f_transfer_complete</bpmn:incoming><bpmn:outgoing>f_complete_notify</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:serviceTask id="notifyOk" name="Уведомить клиента"><bpmn:extensionElements><zeebe:taskDefinition type="notify-customer" retries="5" /><zeebe:ioMapping><zeebe:input source="=&quot;COMPLETED&quot;" target="notification" /></zeebe:ioMapping></bpmn:extensionElements><bpmn:incoming>f_complete_notify</bpmn:incoming><bpmn:outgoing>f_notify_end</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:endEvent id="endOk" name="Платёж проведён"><bpmn:incoming>f_notify_end</bpmn:incoming></bpmn:endEvent>
+<bpmn:serviceTask id="refundT" name="Вернуть деньги клиенту"><bpmn:extensionElements><zeebe:taskDefinition type="refund-customer" retries="20" /></bpmn:extensionElements><bpmn:incoming>f_transferErr_refund</bpmn:incoming><bpmn:outgoing>f_refundT_cancel</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:serviceTask id="cancelT" name="Отменить платёж"><bpmn:extensionElements><zeebe:taskDefinition type="cancel-payment" retries="5" /><zeebe:ioMapping><zeebe:input source="=&quot;CANCELLED&quot;" target="status" /></zeebe:ioMapping></bpmn:extensionElements><bpmn:incoming>f_refundT_cancel</bpmn:incoming><bpmn:outgoing>f_cancelT_notify</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:serviceTask id="notifyT" name="Уведомить клиента"><bpmn:extensionElements><zeebe:taskDefinition type="notify-customer" retries="5" /><zeebe:ioMapping><zeebe:input source="=&quot;CANCELLED&quot;" target="notification" /></zeebe:ioMapping></bpmn:extensionElements><bpmn:incoming>f_cancelT_notify</bpmn:incoming><bpmn:outgoing>f_notifyT_end</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:endEvent id="endT" name="Платёж отменён"><bpmn:incoming>f_notifyT_end</bpmn:incoming></bpmn:endEvent>
+<bpmn:serviceTask id="cancelD" name="Отменить платёж"><bpmn:extensionElements><zeebe:taskDefinition type="cancel-payment" retries="5" /><zeebe:ioMapping><zeebe:input source="=&quot;CANCELLED&quot;" target="status" /></zeebe:ioMapping></bpmn:extensionElements><bpmn:incoming>f_debitErr_cancel</bpmn:incoming><bpmn:outgoing>f_cancelD_notify</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:serviceTask id="notifyD" name="Уведомить клиента"><bpmn:extensionElements><zeebe:taskDefinition type="notify-customer" retries="5" /><zeebe:ioMapping><zeebe:input source="=&quot;CANCELLED&quot;" target="notification" /></zeebe:ioMapping></bpmn:extensionElements><bpmn:incoming>f_cancelD_notify</bpmn:incoming><bpmn:outgoing>f_notifyD_end</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:endEvent id="endD" name="Платёж отменён"><bpmn:incoming>f_notifyD_end</bpmn:incoming></bpmn:endEvent>
+<bpmn:serviceTask id="refundB" name="Вернуть деньги клиенту"><bpmn:extensionElements><zeebe:taskDefinition type="refund-customer" retries="20" /></bpmn:extensionElements><bpmn:incoming>f_subErr_refund</bpmn:incoming><bpmn:outgoing>f_refundB_block</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:serviceTask id="blockB" name="Заблокировать платёж"><bpmn:extensionElements><zeebe:taskDefinition type="cancel-payment" retries="5" /><zeebe:ioMapping><zeebe:input source="=&quot;BLOCKED&quot;" target="status" /></zeebe:ioMapping></bpmn:extensionElements><bpmn:incoming>f_refundB_block</bpmn:incoming><bpmn:outgoing>f_block_split</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:parallelGateway id="splitB"><bpmn:incoming>f_block_split</bpmn:incoming><bpmn:outgoing>f_splitB_sec</bpmn:outgoing><bpmn:outgoing>f_splitB_cust</bpmn:outgoing></bpmn:parallelGateway>
+<bpmn:serviceTask id="notifySec" name="Уведомить службу безопасности"><bpmn:extensionElements><zeebe:taskDefinition type="notify-security" retries="5" /></bpmn:extensionElements><bpmn:incoming>f_splitB_sec</bpmn:incoming><bpmn:outgoing>f_sec_join</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:serviceTask id="notifyB" name="Уведомить клиента"><bpmn:extensionElements><zeebe:taskDefinition type="notify-customer" retries="5" /><zeebe:ioMapping><zeebe:input source="=&quot;BLOCKED&quot;" target="notification" /></zeebe:ioMapping></bpmn:extensionElements><bpmn:incoming>f_splitB_cust</bpmn:incoming><bpmn:outgoing>f_cust_join</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:parallelGateway id="joinB"><bpmn:incoming>f_sec_join</bpmn:incoming><bpmn:incoming>f_cust_join</bpmn:incoming><bpmn:outgoing>f_join_end</bpmn:outgoing></bpmn:parallelGateway>
+<bpmn:endEvent id="endB" name="Платёж заблокирован"><bpmn:incoming>f_join_end</bpmn:incoming></bpmn:endEvent>
+<bpmn:subProcess id="checks" name="Проверки"><bpmn:incoming>f_debit_checks</bpmn:incoming><bpmn:outgoing>f_checks_transfer</bpmn:outgoing>
+<bpmn:startEvent id="subStart" name=""><bpmn:outgoing>f_sub_split</bpmn:outgoing></bpmn:startEvent>
+<bpmn:parallelGateway id="split"><bpmn:incoming>f_sub_split</bpmn:incoming><bpmn:outgoing>f_split_fraud</bpmn:outgoing><bpmn:outgoing>f_split_comp</bpmn:outgoing></bpmn:parallelGateway>
+<bpmn:serviceTask id="fraudReq" name="Запросить антифрод-проверку"><bpmn:extensionElements><zeebe:taskDefinition type="fraud-check-request" retries="5" /></bpmn:extensionElements><bpmn:incoming>f_split_fraud</bpmn:incoming><bpmn:outgoing>f_fraudReq_evg</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:eventBasedGateway id="fraudEvg"><bpmn:incoming>f_fraudReq_evg</bpmn:incoming><bpmn:outgoing>f_fraudEvg_msg</bpmn:outgoing><bpmn:outgoing>f_fraudEvg_timer</bpmn:outgoing></bpmn:eventBasedGateway>
+<bpmn:intermediateCatchEvent id="fraudMsg" name="Результат антифрода"><bpmn:incoming>f_fraudEvg_msg</bpmn:incoming><bpmn:outgoing>f_fraudMsg_dec</bpmn:outgoing><bpmn:messageEventDefinition messageRef="msg_fraud" /></bpmn:intermediateCatchEvent>
+<bpmn:intermediateCatchEvent id="fraudTimer" name="Cut-off"><bpmn:incoming>f_fraudEvg_timer</bpmn:incoming><bpmn:outgoing>f_fraudTimer_cut</bpmn:outgoing><bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">=checkCutoff</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+<bpmn:exclusiveGateway id="fraudDec" name="Решение антифрода"><bpmn:incoming>f_fraudMsg_dec</bpmn:incoming><bpmn:outgoing>f_fraud_allow</bpmn:outgoing><bpmn:outgoing>f_fraud_deny</bpmn:outgoing><bpmn:outgoing>f_fraud_manual</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:endEvent id="fraudOk" name="Разрешено"><bpmn:incoming>f_fraud_allow</bpmn:incoming></bpmn:endEvent>
+<bpmn:endEvent id="fraudDeny" name="Запрет"><bpmn:incoming>f_fraud_deny</bpmn:incoming><bpmn:errorEventDefinition errorRef="err_denied" /></bpmn:endEvent>
+<bpmn:endEvent id="fraudCut" name="Cut-off: разрешено"><bpmn:incoming>f_fraudTimer_cut</bpmn:incoming></bpmn:endEvent>
+<bpmn:userTask id="manual" name="Ручная проверка"><bpmn:extensionElements><zeebe:assignmentDefinition candidateGroups="fraud-operators" /><zeebe:formDefinition formKey="camunda-forms:bpmn:manualReviewForm" /></bpmn:extensionElements><bpmn:incoming>f_fraud_manual</bpmn:incoming><bpmn:outgoing>f_manual_dec</bpmn:outgoing></bpmn:userTask>
+<bpmn:exclusiveGateway id="manualDec" name="Решение оператора"><bpmn:incoming>f_manual_dec</bpmn:incoming><bpmn:outgoing>f_manual_allow</bpmn:outgoing><bpmn:outgoing>f_manual_deny</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:endEvent id="manualOk" name="Разрешено"><bpmn:incoming>f_manual_allow</bpmn:incoming><bpmn:incoming>f_manual_timeout</bpmn:incoming></bpmn:endEvent>
+<bpmn:endEvent id="manualDeny" name="Запрет"><bpmn:incoming>f_manual_deny</bpmn:incoming><bpmn:errorEventDefinition errorRef="err_denied" /></bpmn:endEvent>
+<bpmn:serviceTask id="compReq" name="Запросить compliance-проверку"><bpmn:extensionElements><zeebe:taskDefinition type="compliance-check-request" retries="5" /></bpmn:extensionElements><bpmn:incoming>f_split_comp</bpmn:incoming><bpmn:outgoing>f_compReq_evg</bpmn:outgoing></bpmn:serviceTask>
+<bpmn:eventBasedGateway id="compEvg"><bpmn:incoming>f_compReq_evg</bpmn:incoming><bpmn:outgoing>f_compEvg_msg</bpmn:outgoing><bpmn:outgoing>f_compEvg_timer</bpmn:outgoing></bpmn:eventBasedGateway>
+<bpmn:intermediateCatchEvent id="compMsg" name="Результат compliance"><bpmn:incoming>f_compEvg_msg</bpmn:incoming><bpmn:outgoing>f_compMsg_dec</bpmn:outgoing><bpmn:messageEventDefinition messageRef="msg_compliance" /></bpmn:intermediateCatchEvent>
+<bpmn:intermediateCatchEvent id="compTimer" name="Cut-off"><bpmn:incoming>f_compEvg_timer</bpmn:incoming><bpmn:outgoing>f_compTimer_cut</bpmn:outgoing><bpmn:timerEventDefinition><bpmn:timeDuration xsi:type="bpmn:tFormalExpression">=checkCutoff</bpmn:timeDuration></bpmn:timerEventDefinition></bpmn:intermediateCatchEvent>
+<bpmn:exclusiveGateway id="compDec" name="Решение compliance"><bpmn:incoming>f_compMsg_dec</bpmn:incoming><bpmn:outgoing>f_comp_allow</bpmn:outgoing><bpmn:outgoing>f_comp_deny</bpmn:outgoing></bpmn:exclusiveGateway>
+<bpmn:endEvent id="compOk" name="Разрешено"><bpmn:incoming>f_comp_allow</bpmn:incoming></bpmn:endEvent>
+<bpmn:endEvent id="compDeny" name="Запрет"><bpmn:incoming>f_comp_deny</bpmn:incoming><bpmn:errorEventDefinition errorRef="err_denied" /></bpmn:endEvent>
+<bpmn:endEvent id="compCut" name="Cut-off: разрешено"><bpmn:incoming>f_compTimer_cut</bpmn:incoming></bpmn:endEvent>
+<bpmn:sequenceFlow id="f_sub_split" sourceRef="subStart" targetRef="split"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_split_fraud" sourceRef="split" targetRef="fraudReq"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_split_comp" sourceRef="split" targetRef="compReq"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_fraudReq_evg" sourceRef="fraudReq" targetRef="fraudEvg"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_fraudEvg_msg" sourceRef="fraudEvg" targetRef="fraudMsg"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_fraudEvg_timer" sourceRef="fraudEvg" targetRef="fraudTimer"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_fraudTimer_cut" sourceRef="fraudTimer" targetRef="fraudCut"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_fraudMsg_dec" sourceRef="fraudMsg" targetRef="fraudDec"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_fraud_allow" sourceRef="fraudDec" targetRef="fraudOk" name="Разрешено"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=fraudDecision = "ALLOW"</bpmn:conditionExpression></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_fraud_deny" sourceRef="fraudDec" targetRef="fraudDeny" name="Запрет"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=fraudDecision = "DENY"</bpmn:conditionExpression></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_fraud_manual" sourceRef="fraudDec" targetRef="manual" name="Ручная проверка"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=fraudDecision = "MANUAL_REVIEW"</bpmn:conditionExpression></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_manual_dec" sourceRef="manual" targetRef="manualDec"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_manual_allow" sourceRef="manualDec" targetRef="manualOk" name="Разрешено"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=manualDecision = "ALLOW"</bpmn:conditionExpression></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_manual_deny" sourceRef="manualDec" targetRef="manualDeny" name="Запрет"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=manualDecision = "DENY"</bpmn:conditionExpression></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_manual_timeout" sourceRef="manualTimer" targetRef="manualOk" name="Cut-off: разрешено"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_compReq_evg" sourceRef="compReq" targetRef="compEvg"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_compEvg_msg" sourceRef="compEvg" targetRef="compMsg"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_compEvg_timer" sourceRef="compEvg" targetRef="compTimer"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_compTimer_cut" sourceRef="compTimer" targetRef="compCut"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_compMsg_dec" sourceRef="compMsg" targetRef="compDec"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_comp_allow" sourceRef="compDec" targetRef="compOk" name="Разрешено"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=complianceDecision = "ALLOW"</bpmn:conditionExpression></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_comp_deny" sourceRef="compDec" targetRef="compDeny" name="Запрет"><bpmn:conditionExpression xsi:type="bpmn:tFormalExpression">=complianceDecision = "DENY"</bpmn:conditionExpression></bpmn:sequenceFlow>
+</bpmn:subProcess>
+<bpmn:boundaryEvent id="subErr" name="Запрет проверки" attachedToRef="checks"><bpmn:outgoing>f_subErr_refund</bpmn:outgoing><bpmn:errorEventDefinition errorRef="err_denied" /></bpmn:boundaryEvent>
+<bpmn:sequenceFlow id="f_start_debit" sourceRef="start" targetRef="debit"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_debit_checks" sourceRef="debit" targetRef="checks"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_checks_transfer" sourceRef="checks" targetRef="transfer"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_transfer_complete" sourceRef="transfer" targetRef="complete"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_complete_notify" sourceRef="complete" targetRef="notifyOk"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_notify_end" sourceRef="notifyOk" targetRef="endOk"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_debitErr_cancel" sourceRef="debitErr" targetRef="cancelD"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_cancelD_notify" sourceRef="cancelD" targetRef="notifyD"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_notifyD_end" sourceRef="notifyD" targetRef="endD"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_transferErr_refund" sourceRef="transferErr" targetRef="refundT"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_refundT_cancel" sourceRef="refundT" targetRef="cancelT"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_cancelT_notify" sourceRef="cancelT" targetRef="notifyT"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_notifyT_end" sourceRef="notifyT" targetRef="endT"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_subErr_refund" sourceRef="subErr" targetRef="refundB"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_refundB_block" sourceRef="refundB" targetRef="blockB"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_block_split" sourceRef="blockB" targetRef="splitB"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_splitB_sec" sourceRef="splitB" targetRef="notifySec"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_splitB_cust" sourceRef="splitB" targetRef="notifyB"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_sec_join" sourceRef="notifySec" targetRef="joinB"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_cust_join" sourceRef="notifyB" targetRef="joinB"></bpmn:sequenceFlow>
+<bpmn:sequenceFlow id="f_join_end" sourceRef="joinB" targetRef="endB"></bpmn:sequenceFlow>
+<bpmn:textAnnotation id="pivotNote"><bpmn:text>Точка невозврата (pivot). Сбои — ретраи, после исчерпания — инцидент</bpmn:text></bpmn:textAnnotation>
+<bpmn:association id="pivotAssoc" sourceRef="transfer" targetRef="pivotNote" />
+</bpmn:process>
+<bpmn:message id="msg_payment" name="payment-requested" />
+<bpmn:message id="msg_fraud" name="fraud-check-result"><bpmn:extensionElements><zeebe:subscription correlationKey="=paymentId" /></bpmn:extensionElements></bpmn:message>
+<bpmn:message id="msg_compliance" name="compliance-check-result"><bpmn:extensionElements><zeebe:subscription correlationKey="=paymentId" /></bpmn:extensionElements></bpmn:message>
+<bpmn:error id="err_debit" name="Отказ банка при списании" errorCode="DEBIT_DECLINED" />
+<bpmn:error id="err_transfer" name="Отказ банка контрагента" errorCode="TRANSFER_REJECTED" />
+<bpmn:error id="err_denied" name="Запрет проверки" errorCode="CHECK_DENIED" />
+<bpmndi:BPMNDiagram id="Diagram_payment"><bpmndi:BPMNPlane id="Plane_payment" bpmnElement="payment-process">
+<bpmndi:BPMNShape id="checks_di" bpmnElement="checks" isExpanded="true"><dc:Bounds x="400" y="20" width="900" height="780" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="start_di" bpmnElement="start"><dc:Bounds x="150.0" y="392.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="debit_di" bpmnElement="debit"><dc:Bounds x="240.0" y="370.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="debitErr_di" bpmnElement="debitErr"><dc:Bounds x="272.0" y="432.0" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="300" y="455" width="70" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="subStart_di" bpmnElement="subStart"><dc:Bounds x="420.0" y="392.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="split_di" bpmnElement="split"><dc:Bounds x="490.0" y="385.0" width="50" height="50" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="fraudReq_di" bpmnElement="fraudReq"><dc:Bounds x="570.0" y="220.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="fraudEvg_di" bpmnElement="fraudEvg"><dc:Bounds x="710.0" y="235.0" width="50" height="50" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="fraudMsg_di" bpmnElement="fraudMsg"><dc:Bounds x="812.0" y="242.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="fraudTimer_di" bpmnElement="fraudTimer"><dc:Bounds x="812.0" y="422.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="fraudDec_di" bpmnElement="fraudDec" isMarkerVisible="true"><dc:Bounds x="905.0" y="235.0" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="950" y="205" width="70" height="27" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="fraudOk_di" bpmnElement="fraudOk"><dc:Bounds x="1222.0" y="242.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="fraudDeny_di" bpmnElement="fraudDeny"><dc:Bounds x="912.0" y="332.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="fraudCut_di" bpmnElement="fraudCut"><dc:Bounds x="1222.0" y="422.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="manual_di" bpmnElement="manual"><dc:Bounds x="980.0" y="90.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="manualTimer_di" bpmnElement="manualTimer"><dc:Bounds x="1012.0" y="72.0" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="965" y="58" width="50" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="manualDec_di" bpmnElement="manualDec" isMarkerVisible="true"><dc:Bounds x="1115.0" y="105.0" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="1088" y="72" width="60" height="27" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="manualOk_di" bpmnElement="manualOk"><dc:Bounds x="1222.0" y="112.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="manualDeny_di" bpmnElement="manualDeny"><dc:Bounds x="1122.0" y="187.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="compReq_di" bpmnElement="compReq"><dc:Bounds x="570.0" y="540.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="compEvg_di" bpmnElement="compEvg"><dc:Bounds x="710.0" y="555.0" width="50" height="50" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="compMsg_di" bpmnElement="compMsg"><dc:Bounds x="812.0" y="562.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="compTimer_di" bpmnElement="compTimer"><dc:Bounds x="812.0" y="702.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="compDec_di" bpmnElement="compDec" isMarkerVisible="true"><dc:Bounds x="905.0" y="555.0" width="50" height="50" /><bpmndi:BPMNLabel><dc:Bounds x="950" y="525" width="70" height="27" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="compOk_di" bpmnElement="compOk"><dc:Bounds x="1222.0" y="562.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="compDeny_di" bpmnElement="compDeny"><dc:Bounds x="912.0" y="642.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="compCut_di" bpmnElement="compCut"><dc:Bounds x="1222.0" y="702.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="subErr_di" bpmnElement="subErr"><dc:Bounds x="1082.0" y="782.0" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="1112" y="808" width="90" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="transfer_di" bpmnElement="transfer"><dc:Bounds x="1380.0" y="370.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="transferErr_di" bpmnElement="transferErr"><dc:Bounds x="1412.0" y="432.0" width="36" height="36" /><bpmndi:BPMNLabel><dc:Bounds x="1442" y="455" width="110" height="40" /></bpmndi:BPMNLabel></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="complete_di" bpmnElement="complete"><dc:Bounds x="1520.0" y="370.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="notifyOk_di" bpmnElement="notifyOk"><dc:Bounds x="1660.0" y="370.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="endOk_di" bpmnElement="endOk"><dc:Bounds x="1822.0" y="392.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="refundT_di" bpmnElement="refundT"><dc:Bounds x="1460.0" y="550.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="cancelT_di" bpmnElement="cancelT"><dc:Bounds x="1600.0" y="550.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="notifyT_di" bpmnElement="notifyT"><dc:Bounds x="1740.0" y="550.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="endT_di" bpmnElement="endT"><dc:Bounds x="1902.0" y="572.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="cancelD_di" bpmnElement="cancelD"><dc:Bounds x="350.0" y="860.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="notifyD_di" bpmnElement="notifyD"><dc:Bounds x="490.0" y="860.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="endD_di" bpmnElement="endD"><dc:Bounds x="652.0" y="882.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="refundB_di" bpmnElement="refundB"><dc:Bounds x="1130.0" y="860.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="blockB_di" bpmnElement="blockB"><dc:Bounds x="1270.0" y="860.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="splitB_di" bpmnElement="splitB"><dc:Bounds x="1415.0" y="875.0" width="50" height="50" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="notifySec_di" bpmnElement="notifySec"><dc:Bounds x="1500.0" y="800.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="notifyB_di" bpmnElement="notifyB"><dc:Bounds x="1500.0" y="920.0" width="100" height="80" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="joinB_di" bpmnElement="joinB"><dc:Bounds x="1635.0" y="875.0" width="50" height="50" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="endB_di" bpmnElement="endB"><dc:Bounds x="1742.0" y="882.0" width="36" height="36" /></bpmndi:BPMNShape>
+<bpmndi:BPMNShape id="pivotNote_di" bpmnElement="pivotNote"><dc:Bounds x="1370" y="270" width="190" height="60" /></bpmndi:BPMNShape>
+<bpmndi:BPMNEdge id="pivotAssoc_di" bpmnElement="pivotAssoc"><di:waypoint x="1430" y="370" /><di:waypoint x="1430" y="330" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_start_debit_di" bpmnElement="f_start_debit"><di:waypoint x="186.0" y="410.0" /><di:waypoint x="240.0" y="410.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_debit_checks_di" bpmnElement="f_debit_checks"><di:waypoint x="340.0" y="410.0" /><di:waypoint x="400" y="410" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_checks_transfer_di" bpmnElement="f_checks_transfer"><di:waypoint x="1300" y="410" /><di:waypoint x="1380.0" y="410.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_transfer_complete_di" bpmnElement="f_transfer_complete"><di:waypoint x="1480.0" y="410.0" /><di:waypoint x="1520.0" y="410.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_complete_notify_di" bpmnElement="f_complete_notify"><di:waypoint x="1620.0" y="410.0" /><di:waypoint x="1660.0" y="410.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_notify_end_di" bpmnElement="f_notify_end"><di:waypoint x="1760.0" y="410.0" /><di:waypoint x="1822.0" y="410.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_sub_split_di" bpmnElement="f_sub_split"><di:waypoint x="456.0" y="410.0" /><di:waypoint x="490.0" y="410.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_split_fraud_di" bpmnElement="f_split_fraud"><di:waypoint x="515.0" y="385.0" /><di:waypoint x="515" y="260" /><di:waypoint x="570.0" y="260.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_split_comp_di" bpmnElement="f_split_comp"><di:waypoint x="515.0" y="435.0" /><di:waypoint x="515" y="580" /><di:waypoint x="570.0" y="580.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_fraudReq_evg_di" bpmnElement="f_fraudReq_evg"><di:waypoint x="670.0" y="260.0" /><di:waypoint x="710.0" y="260.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_fraudEvg_msg_di" bpmnElement="f_fraudEvg_msg"><di:waypoint x="760.0" y="260.0" /><di:waypoint x="812.0" y="260.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_fraudEvg_timer_di" bpmnElement="f_fraudEvg_timer"><di:waypoint x="735.0" y="285.0" /><di:waypoint x="735" y="440" /><di:waypoint x="812.0" y="440.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_fraudTimer_cut_di" bpmnElement="f_fraudTimer_cut"><di:waypoint x="848.0" y="440.0" /><di:waypoint x="1222.0" y="440.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_fraudMsg_dec_di" bpmnElement="f_fraudMsg_dec"><di:waypoint x="848.0" y="260.0" /><di:waypoint x="905.0" y="260.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_fraud_allow_di" bpmnElement="f_fraud_allow"><di:waypoint x="955.0" y="260.0" /><di:waypoint x="1222.0" y="260.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_fraud_deny_di" bpmnElement="f_fraud_deny"><di:waypoint x="930.0" y="285.0" /><di:waypoint x="930.0" y="332.0" /><bpmndi:BPMNLabel><dc:Bounds x="940" y="300" width="40" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_fraud_manual_di" bpmnElement="f_fraud_manual"><di:waypoint x="930.0" y="235.0" /><di:waypoint x="930" y="130" /><di:waypoint x="980.0" y="130.0" /><bpmndi:BPMNLabel><dc:Bounds x="840" y="140" width="80" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_manual_dec_di" bpmnElement="f_manual_dec"><di:waypoint x="1080.0" y="130.0" /><di:waypoint x="1115.0" y="130.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_manual_allow_di" bpmnElement="f_manual_allow"><di:waypoint x="1165.0" y="130.0" /><di:waypoint x="1222.0" y="130.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_manual_deny_di" bpmnElement="f_manual_deny"><di:waypoint x="1140.0" y="155.0" /><di:waypoint x="1140.0" y="187.0" /><bpmndi:BPMNLabel><dc:Bounds x="1150" y="162" width="40" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_manual_timeout_di" bpmnElement="f_manual_timeout"><di:waypoint x="1030.0" y="72.0" /><di:waypoint x="1030" y="55" /><di:waypoint x="1240" y="55" /><di:waypoint x="1240.0" y="112.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_compReq_evg_di" bpmnElement="f_compReq_evg"><di:waypoint x="670.0" y="580.0" /><di:waypoint x="710.0" y="580.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_compEvg_msg_di" bpmnElement="f_compEvg_msg"><di:waypoint x="760.0" y="580.0" /><di:waypoint x="812.0" y="580.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_compEvg_timer_di" bpmnElement="f_compEvg_timer"><di:waypoint x="735.0" y="605.0" /><di:waypoint x="735" y="720" /><di:waypoint x="812.0" y="720.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_compTimer_cut_di" bpmnElement="f_compTimer_cut"><di:waypoint x="848.0" y="720.0" /><di:waypoint x="1222.0" y="720.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_compMsg_dec_di" bpmnElement="f_compMsg_dec"><di:waypoint x="848.0" y="580.0" /><di:waypoint x="905.0" y="580.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_comp_allow_di" bpmnElement="f_comp_allow"><di:waypoint x="955.0" y="580.0" /><di:waypoint x="1222.0" y="580.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_comp_deny_di" bpmnElement="f_comp_deny"><di:waypoint x="930.0" y="605.0" /><di:waypoint x="930.0" y="642.0" /><bpmndi:BPMNLabel><dc:Bounds x="940" y="620" width="40" height="14" /></bpmndi:BPMNLabel></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_debitErr_cancel_di" bpmnElement="f_debitErr_cancel"><di:waypoint x="290.0" y="468.0" /><di:waypoint x="290" y="900" /><di:waypoint x="350.0" y="900.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_cancelD_notify_di" bpmnElement="f_cancelD_notify"><di:waypoint x="450.0" y="900.0" /><di:waypoint x="490.0" y="900.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_notifyD_end_di" bpmnElement="f_notifyD_end"><di:waypoint x="590.0" y="900.0" /><di:waypoint x="652.0" y="900.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_transferErr_refund_di" bpmnElement="f_transferErr_refund"><di:waypoint x="1430.0" y="468.0" /><di:waypoint x="1430" y="590" /><di:waypoint x="1460.0" y="590.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_refundT_cancel_di" bpmnElement="f_refundT_cancel"><di:waypoint x="1560.0" y="590.0" /><di:waypoint x="1600.0" y="590.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_cancelT_notify_di" bpmnElement="f_cancelT_notify"><di:waypoint x="1700.0" y="590.0" /><di:waypoint x="1740.0" y="590.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_notifyT_end_di" bpmnElement="f_notifyT_end"><di:waypoint x="1840.0" y="590.0" /><di:waypoint x="1902.0" y="590.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_subErr_refund_di" bpmnElement="f_subErr_refund"><di:waypoint x="1100.0" y="818.0" /><di:waypoint x="1100" y="900" /><di:waypoint x="1130.0" y="900.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_refundB_block_di" bpmnElement="f_refundB_block"><di:waypoint x="1230.0" y="900.0" /><di:waypoint x="1270.0" y="900.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_block_split_di" bpmnElement="f_block_split"><di:waypoint x="1370.0" y="900.0" /><di:waypoint x="1415.0" y="900.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_splitB_sec_di" bpmnElement="f_splitB_sec"><di:waypoint x="1440.0" y="875.0" /><di:waypoint x="1440" y="840" /><di:waypoint x="1500.0" y="840.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_splitB_cust_di" bpmnElement="f_splitB_cust"><di:waypoint x="1440.0" y="925.0" /><di:waypoint x="1440" y="960" /><di:waypoint x="1500.0" y="960.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_sec_join_di" bpmnElement="f_sec_join"><di:waypoint x="1600.0" y="840.0" /><di:waypoint x="1660" y="840" /><di:waypoint x="1660.0" y="875.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_cust_join_di" bpmnElement="f_cust_join"><di:waypoint x="1600.0" y="960.0" /><di:waypoint x="1660" y="960" /><di:waypoint x="1660.0" y="925.0" /></bpmndi:BPMNEdge>
+<bpmndi:BPMNEdge id="f_join_end_di" bpmnElement="f_join_end"><di:waypoint x="1685.0" y="900.0" /><di:waypoint x="1742.0" y="900.0" /></bpmndi:BPMNEdge>
+</bpmndi:BPMNPlane></bpmndi:BPMNDiagram></bpmn:definitions>
