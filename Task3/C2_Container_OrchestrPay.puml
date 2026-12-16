@@ -1,0 +1,74 @@
+@startuml C2_Container_OrchestrPay
+!pragma layout smetana
+!include <C4/C4_Container>
+
+title C2. OrchestrPay — контейнерная диаграмма
+
+LAYOUT_TOP_DOWN()
+HIDE_STEREOTYPE()
+skinparam ranksep 80
+skinparam nodesep 40
+
+Person(customer, "Покупатель", "Оплачивает заказ, получает уведомления")
+Person(fraud_operator, "Оператор антифрода", "Решение по ручной проверке")
+Person(staff, "Поддержка, безопасность, бизнес", "Ход платежей, зависшие операции")
+
+System_Ext(marketplace, "Маркетплейс", "Инициирует платёж")
+System_Ext(banks, "Банки и платёжные шлюзы", "Счета клиентов и контрагентов, транзитный счёт")
+System_Ext(fraud_providers, "Внешние антифрод-провайдеры", "Оценка риска")
+System_Ext(compliance_providers, "Внешние сервисы AML и GeoRisk", "Compliance-проверки")
+System_Ext(security_system, "Система безопасности", "Анализ заблокированных операций")
+
+System_Boundary(orchestrpay, "OrchestrPay") {
+  Container(payment, "Payment Service", "Java, Spring Boot, PostgreSQL", "API для маркетплейсов; платежи и их статусы; списание на транзитный счёт, перевод контрагенту, возврат")
+  Container(orchestrator, "Payment Orchestrator", "Go, Zeebe Go client", "Владелец процесса платежа (BPMN): запускает экземпляры, Job Workers вызывают доменные сервисы и публикуют запросы проверок, результаты проверок передаёт в процесс")
+  Container(fraud, "FraudCheck Service", "Java, Spring Boot, PostgreSQL, Redis", "Антифрод-проверка по внутренним правилам и у внешних провайдеров; кеш фрод-меток и результатов")
+  Container(compliance, "Сервисы compliance-проверок", "вне скоупа", "AML, GeoRisk, контроль ограничений; кеш результатов в Redis")
+  Container(notification, "Notification Service", "Java, Spring Boot, PostgreSQL", "Уведомления клиенту и в систему безопасности")
+
+  Boundary(kafka, "Apache Kafka") {
+    ContainerQueue(t_fraud_req, "fraud-check.requests", "Kafka topic", "Запросы антифрод-проверки")
+    ContainerQueue(t_fraud_res, "fraud-check.results", "Kafka topic", "Результаты антифрод-проверки")
+    ContainerQueue(t_comp_req, "compliance-check.requests", "Kafka topic", "Запросы AML и GeoRisk")
+    ContainerQueue(t_comp_res, "compliance-check.results", "Kafka topic", "Результаты AML и GeoRisk")
+  }
+
+  Boundary(camunda, "Camunda 8") {
+    Container(zeebe, "Zeebe", "Camunda 8.5", "Движок BPMN: состояние экземпляров, таймеры, ретраи, задачи для воркеров")
+    Container(operate, "Operate", "Camunda 8.5", "Мониторинг экземпляров процесса и инцидентов")
+    Container(tasklist, "Tasklist", "Camunda 8.5", "User Task ручной антифрод-проверки")
+    ContainerDb(elastic, "Elasticsearch", "Elasticsearch 8", "История экземпляров для Operate и Tasklist")
+  }
+}
+
+Rel(customer, marketplace, "Оформляет заказ и платит")
+Rel(marketplace, payment, "Создаёт платёж, получает статус", "HTTPS/JSON")
+Rel(payment, orchestrator, "Запуск процесса платежа (через outbox)", "HTTP/JSON")
+
+Rel(orchestrator, zeebe, "Создаёт экземпляры, получает и завершает задачи, публикует сообщения с результатами проверок", "gRPC")
+Rel(orchestrator, payment, "Списание, перевод, возврат, смена статуса; ключ идемпотентности", "HTTP/JSON")
+Rel(orchestrator, t_fraud_req, "Публикует запрос", "kafka")
+Rel(fraud, t_fraud_req, "Читает запросы", "kafka")
+Rel(fraud, t_fraud_res, "Публикует результат (outbox)", "kafka")
+Rel(orchestrator, t_fraud_res, "Читает результаты", "kafka")
+Rel(orchestrator, t_comp_req, "Публикует запрос", "kafka")
+Rel(compliance, t_comp_req, "Читает запросы", "kafka")
+Rel(compliance, t_comp_res, "Публикует результат (outbox)", "kafka")
+Rel(orchestrator, t_comp_res, "Читает результаты", "kafka")
+Rel(orchestrator, notification, "Уведомить клиента, систему безопасности", "HTTP/JSON")
+
+Rel(zeebe, elastic, "Экспорт истории")
+Rel(operate, elastic, "Читает историю")
+Rel(tasklist, elastic, "Читает задачи")
+Rel(tasklist, zeebe, "Завершает User Task", "gRPC")
+
+Rel(fraud_operator, tasklist, "Разрешение или запрет")
+Rel(staff, operate, "Ход платежа, инциденты")
+
+Rel(payment, banks, "Списание, перевод, возврат", "HTTPS")
+Rel(fraud, fraud_providers, "Оценка риска", "HTTPS")
+Rel(compliance, compliance_providers, "AML и GeoRisk", "HTTPS")
+Rel_Back(customer, notification, "Уведомления о статусе платежа")
+Rel(notification, security_system, "Заблокированная операция", "HTTPS")
+
+@enduml

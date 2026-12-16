@@ -1,0 +1,36 @@
+@startuml C1_Context_OrchestrPay
+!pragma layout smetana
+!include <C4/C4_Context>
+
+title C1. OrchestrPay — контекстная диаграмма
+
+LAYOUT_TOP_DOWN()
+HIDE_STEREOTYPE()
+skinparam ranksep 80
+skinparam nodesep 50
+
+Person(customer, "Покупатель", "Оплачивает заказ на маркетплейсе, получает уведомления о статусе платежа")
+Person(fraud_operator, "Оператор антифрода", "Команда «Безопасность»: принимает решение по транзакциям на ручной проверке")
+Person(staff, "Поддержка, безопасность, бизнес", "Отслеживают ход платежей, разбирают зависшие и сбойные операции")
+
+System_Ext(marketplace, "Маркетплейс", "Оформляет заказ и инициирует платёж")
+
+System(orchestrpay, "OrchestrPay", "Платёжная платформа: списание, проверки, перевод контрагенту, автоматические возвраты")
+
+System_Ext(banks, "Банки и платёжные шлюзы", "Счета клиентов и контрагентов, транзитный счёт платформы")
+System_Ext(fraud_providers, "Внешние антифрод-провайдеры", "Оценка риска транзакции")
+System_Ext(compliance_providers, "Внешние сервисы AML и GeoRisk", "Compliance-проверки транзакции")
+System_Ext(security_system, "Система безопасности", "Анализ заблокированных операций")
+
+Rel(customer, marketplace, "Оформляет заказ и платит")
+Rel(marketplace, orchestrpay, "Создаёт платёж, получает статус", "HTTPS/JSON")
+Rel(orchestrpay, customer, "Уведомления о статусе платежа")
+Rel(fraud_operator, orchestrpay, "Решение по ручной проверке")
+Rel(staff, orchestrpay, "Ход платежа, инциденты")
+
+Rel(orchestrpay, banks, "Списание, перевод контрагенту, возврат", "HTTPS")
+Rel(orchestrpay, fraud_providers, "Антифрод-проверка", "HTTPS")
+Rel(orchestrpay, compliance_providers, "AML и GeoRisk", "HTTPS")
+Rel(orchestrpay, security_system, "Уведомление о заблокированной операции", "HTTPS")
+
+@enduml
